@@ -3,10 +3,14 @@ package com.example.minecraftbackup;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.os.Build;
+import android.os.Environment;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.widget.*;
 import android.graphics.Typeface;
 import java.io.*;
@@ -14,11 +18,16 @@ import java.util.*;
 import java.util.zip.*;
 
 public class MainActivity extends Activity {
-    private static final int PICK_TREE=10, CREATE_ZIP=11, PICK_ZIP=12;
+    private static final int PICK_TREE=10, CREATE_ZIP=11, PICK_ZIP=12, PICK_IMPORT_ZIP=13;
     private Uri rootUri;
     private final ArrayList<Entry> found = new ArrayList<>();
     private TextView status, scanSummary;
     private CheckBox worlds, resource, behavior, other;
+
+    private static class WorldCandidate {
+        String prefix,name;
+        WorldCandidate(String p,String n){prefix=p;name=n;}
+    }
 
     private static class Entry {
         Uri uri; String path, name, mime;
@@ -53,6 +62,8 @@ public class MainActivity extends Activity {
         body.addView(worlds); body.addView(resource); body.addView(behavior); body.addView(other);
         addButton(body,"ZIP YEDEĞİ OLUŞTUR",()->createZip());
         addButton(body,"ZIP YEDEĞİNDEN GERİ YÜKLE",()->pickZip());
+        addButton(body,"TEK TUŞLA MINECRAFTA AKTAR",()->pickImportZip());
+        TextView importNote=label("Yedek ZIP içindeki dünyaları .mcworld olarak hazırlar ve Minecraft ile açar."); importNote.setTextSize(12); body.addView(importNote);
         TextView note=label("Not: Android, başka uygulamaların özel veri klasörlerini root olmadan açmaz. Tarama yalnızca senin izin verdiğin klasörün içinde çalışır. Gerekirse Minecraft'ın dışa aktarma özelliğini kullan."); 
         note.setTextSize(12); body.addView(note);
         setContentView(page);
@@ -70,6 +81,12 @@ public class MainActivity extends Activity {
     private void pickZip(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("application/zip");
         i.addCategory(Intent.CATEGORY_OPENABLE); startActivityForResult(i,PICK_ZIP);
+    }
+    private void pickImportZip(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("*/*"); i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/octet-stream"});
+        startActivityForResult(i,PICK_IMPORT_ZIP);
     }
     private void createZip(){
         if(rootUri==null){msg("Önce Minecraft klasörünü seç.");return;}
@@ -91,6 +108,8 @@ public class MainActivity extends Activity {
         } else if(req==PICK_ZIP){
             if(rootUri==null){msg("Önce geri yükleme hedef klasörünü seç.");return;}
             Uri zip=data.getData(); new Thread(()->restoreZip(zip)).start();
+        } else if(req==PICK_IMPORT_ZIP){
+            Uri zip=data.getData(); new Thread(()->chooseWorldToImport(zip)).start();
         }
     }
 
@@ -188,6 +207,98 @@ public class MainActivity extends Activity {
             }
             int total=count; runOnUiThread(()->msg("Geri yükleme tamamlandı. Aktarılan dosya: "+total));
         } catch(Exception e){msg("Geri yükleme başarısız: "+e.getMessage());}
+    }
+
+    private void chooseWorldToImport(Uri backup){
+        try{
+            LinkedHashMap<String,WorldCandidate> worldsInZip=new LinkedHashMap<>();
+            try(InputStream raw=getContentResolver().openInputStream(backup);
+                ZipInputStream z=new ZipInputStream(new BufferedInputStream(raw))){
+                ZipEntry e;
+                while((e=z.getNextEntry())!=null){
+                    if(e.isDirectory())continue;
+                    String path=e.getName().replace('\\','/');
+                    if(path.equals("level.dat")||path.endsWith("/level.dat")){
+                        int cut=path.lastIndexOf('/');
+                        String prefix=cut<0?"":path.substring(0,cut+1);
+                        String folder=cut<0?"Dünya":path.substring(0,cut);
+                        int last=folder.lastIndexOf('/');
+                        if(last>=0)folder=folder.substring(last+1);
+                        if(folder.isEmpty())folder="Minecraft Dünyası";
+                        worldsInZip.put(prefix,new WorldCandidate(prefix,folder));
+                    }
+                    z.closeEntry();
+                }
+            }
+            if(worldsInZip.isEmpty()){msg("Bu ZIP içinde level.dat bulunan bir Bedrock dünyası bulamadım.");return;}
+            ArrayList<WorldCandidate> choices=new ArrayList<>(worldsInZip.values());
+            runOnUiThread(()->{
+                if(choices.size()==1){new Thread(()->writeMcworld(backup,choices.get(0))).start();return;}
+                String[] names=new String[choices.size()];
+                for(int i=0;i<choices.size();i++)names[i]=choices.get(i).name;
+                new AlertDialog.Builder(this).setTitle("Minecraft'a aktarılacak dünyayı seç")
+                    .setItems(names,(d,which)->new Thread(()->writeMcworld(backup,choices.get(which))).start())
+                    .setNegativeButton("İptal",null).show();
+            });
+        }catch(Exception e){msg("Yedek okunamadı: "+e.getMessage());}
+    }
+
+    private void writeMcworld(Uri backup,WorldCandidate world){
+        Uri output=null;
+        try{
+            if(Build.VERSION.SDK_INT<29){msg("Tek tuşla aktarım için Android 10 veya üzeri gerekiyor.");return;}
+            String safe=world.name.replaceAll("[^a-zA-Z0-9 _-]","_").trim();
+            if(safe.isEmpty())safe="Minecraft_Dunyasi";
+            ContentValues values=new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME,safe+".mcworld");
+            values.put(MediaStore.MediaColumns.MIME_TYPE,"application/x-mcworld");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/MinecraftBackups");
+            values.put(MediaStore.MediaColumns.IS_PENDING,1);
+            output=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+            if(output==null)throw new IOException("İndirme klasöründe dosya oluşturulamadı.");
+            int copied=0;
+            try(InputStream raw=getContentResolver().openInputStream(backup);
+                ZipInputStream z=new ZipInputStream(new BufferedInputStream(raw));
+                OutputStream rawOut=getContentResolver().openOutputStream(output,"w");
+                ZipOutputStream outZip=new ZipOutputStream(new BufferedOutputStream(rawOut))){
+                ZipEntry e; byte[] buf=new byte[65536];
+                while((e=z.getNextEntry())!=null){
+                    String path=e.getName().replace('\\','/');
+                    if(!e.isDirectory()&&path.startsWith(world.prefix)){
+                        String relative=path.substring(world.prefix.length());
+                        if(!relative.isEmpty()&&!relative.startsWith("/")&&!relative.contains("../")&&!relative.equals("..")){
+                            outZip.putNextEntry(new ZipEntry(relative));
+                            int n;while((n=z.read(buf))>0)outZip.write(buf,0,n);
+                            outZip.closeEntry();copied++;
+                        }
+                    }
+                    z.closeEntry();
+                }
+                outZip.finish();
+            }
+            if(copied==0)throw new IOException("Dünyanın dosyaları yedekte bulunamadı.");
+            ContentValues ready=new ContentValues();ready.put(MediaStore.MediaColumns.IS_PENDING,0);
+            getContentResolver().update(output,ready,null,null);
+            Uri finalUri=output;
+            runOnUiThread(()->{
+                try{
+                    Intent open=new Intent(Intent.ACTION_VIEW);
+                    open.setDataAndType(finalUri,"application/x-mcworld");
+                    open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(open,"Minecraft ile aç"));
+                }catch(Exception ex){
+                    try{
+                        Intent fallback=new Intent(Intent.ACTION_VIEW);
+                        fallback.setDataAndType(finalUri,"application/octet-stream");
+                        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(fallback,"Minecraft ile aç"));
+                    }catch(Exception ignored){msg("Dünya hazırlandı ancak açacak uygulama bulunamadı. Downloads/MinecraftBackups klasörüne kaydedildi.");}
+                }
+            });
+        }catch(Exception e){
+            if(output!=null)try{getContentResolver().delete(output,null,null);}catch(Exception ignored){}
+            msg("Minecraft'a aktarma başarısız: "+e.getMessage());
+        }
     }
 
     private Uri findOrCreate(Uri parent,String path)throws Exception{
