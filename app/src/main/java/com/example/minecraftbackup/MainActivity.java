@@ -159,11 +159,24 @@ public class MainActivity extends Activity {
 
     private boolean include(Entry e){
         String p=e.path.toLowerCase(Locale.ROOT);
-        if(worlds.isChecked()&&(p.contains("minecraftworlds")||p.contains("/worlds/")||p.endsWith("level.dat")))return true;
+        if(worlds.isChecked()&&(p.contains("minecraftworlds")||p.contains("/worlds/")||p.endsWith("level.dat")||isSingleWorldFolder()))return true;
         if(resource.isChecked()&&p.contains("resource_packs"))return true;
         if(behavior.isChecked()&&p.contains("behavior_packs"))return true;
         if(other.isChecked()&&(p.contains("minecraftpe")||p.endsWith("options.txt")||p.endsWith("manifest.json")))return true;
         return false;
+    }
+
+    private boolean isSingleWorldFolder(){
+        boolean hasLevel=false;
+        for(Entry item:found){
+            if(item.name.equalsIgnoreCase("level.dat")){hasLevel=true;break;}
+        }
+        if(!hasLevel)return false;
+        for(Entry item:found){
+            String p=item.path.toLowerCase(Locale.ROOT);
+            if(p.contains("minecraftworlds")||p.contains("/worlds/"))return false;
+        }
+        return true;
     }
 
     private void writeZip(Uri out){
