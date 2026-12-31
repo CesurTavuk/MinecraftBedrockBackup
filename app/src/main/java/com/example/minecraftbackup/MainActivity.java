@@ -37,41 +37,126 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setStatusBarColor(0xff101827);
-        getWindow().setNavigationBarColor(0xff101827);
+        getWindow().setStatusBarColor(0xff080f18);
+        getWindow().setNavigationBarColor(0xff080f18);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout page=new LinearLayout(this);
-        page.setOrientation(1); page.setPadding(22,28,22,20);
-        page.setBackgroundColor(0xff101827);
-        TextView title=new TextView(this);
-        title.setText("MINECRAFT BACKUP"); title.setTextSize(23);
-        title.setTextColor(0xffffffff); title.setTypeface(null,Typeface.BOLD);
-        page.addView(title);
-        TextView sub=new TextView(this);
-        sub.setText("Bedrock dünyalarını ve paketlerini yedekle");
-        sub.setTextColor(0xffb8c4d8); sub.setPadding(0,8,0,18); page.addView(sub);
+        page.setOrientation(1);
+        page.setPadding(dp(18),dp(16),dp(18),dp(14));
+        page.setBackgroundColor(0xff080f18);
+
+        LinearLayout top=new LinearLayout(this);
+        top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView brand=new TextView(this);
+        brand.setText("◆  MINECRAFT BACKUP");
+        brand.setTextColor(0xfff3f8f4); brand.setTextSize(20);
+        brand.setTypeface(null,Typeface.BOLD);
+        top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        TextView version=new TextView(this);
+        version.setText("BEDROCK  •  v1.0");
+        version.setTextColor(0xff83e49a); version.setTextSize(10);
+        version.setTypeface(null,Typeface.BOLD);
+        top.addView(version); page.addView(top);
+
+        TextView hero=new TextView(this);
+        hero.setText("DÜNYALARIN GÜVENDE.");
+        hero.setTextColor(0xff9fe9ad); hero.setTextSize(12);
+        hero.setTypeface(null,Typeface.BOLD); hero.setPadding(0,dp(20),0,dp(4));
+        page.addView(hero);
+        TextView headline=new TextView(this);
+        headline.setText("Yedekle. Koru.\nTek dokunuşla geri getir.");
+        headline.setTextColor(0xfff5f8fa); headline.setTextSize(25);
+        headline.setTypeface(null,Typeface.BOLD); page.addView(headline);
+        TextView desc=new TextView(this);
+        desc.setText("Minecraft Bedrock dünyalarını ve paketlerini yönet.");
+        desc.setTextColor(0xff9aa9ba); desc.setTextSize(13);
+        desc.setPadding(0,dp(7),0,dp(16)); page.addView(desc);
+
         ScrollView scroll=new ScrollView(this);
-        LinearLayout body=new LinearLayout(this); body.setOrientation(1);
-        scroll.addView(body); page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        status=label("Henüz Minecraft klasörü seçilmedi."); body.addView(status);
-        addButton(body,"OTOMATİK TARAMA / KLASÖR SEÇ",()->pickTree());
-        addButton(body,"SEÇİLİ KLASÖRÜ TARA",()->scan());
-        scanSummary=label("Tarama sonuçları burada görünecek."); body.addView(scanSummary);
-        TextView choose=label("Yedekleme içeriği"); choose.setTypeface(null,Typeface.BOLD); body.addView(choose);
+        scroll.setFillViewport(false);
+        LinearLayout body=new LinearLayout(this);
+        body.setOrientation(1); scroll.addView(body);
+        page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        LinearLayout stateCard=card(body);
+        TextView stateTitle=sectionTitle("SİSTEM DURUMU"); stateCard.addView(stateTitle);
+        status=label("●  Klasör izni bekleniyor");
+        status.setTextColor(0xffa7efb3); status.setTextSize(14);
+        stateCard.addView(status);
+        scanSummary=label("Henüz tarama yapılmadı. Minecraft klasörünü seçerek başlayabilirsin.");
+        scanSummary.setTextColor(0xffaab6c5); scanSummary.setTextSize(12);
+        stateCard.addView(scanSummary);
+
+        TextView actionsTitle=sectionTitle("KONTROL MERKEZİ");
+        body.addView(actionsTitle);
+        LinearLayout scanCard=card(body);
+        TextView scanHead=cardHeading("⌕  OTOMATİK TARAMA");
+        scanCard.addView(scanHead);
+        TextView scanText=muted("Minecraft dosyalarının bulunduğu klasöre izin ver. Uygulama alt klasörleri senin yerine tarar.");
+        scanCard.addView(scanText);
+        actionButton(scanCard,"KLASÖR SEÇ VE TARA",true,()->pickTree());
+        actionButton(scanCard,"SEÇİLİ KLASÖRÜ YENİDEN TARA",false,()->scan());
+
+        LinearLayout backupCard=card(body);
+        backupCard.addView(cardHeading("▣  YEDEKLEME AYARLARI"));
+        TextView choose=muted("Yedeğe dahil edilecek içerikler");
+        backupCard.addView(choose);
         worlds=check("Dünyalar",true); resource=check("Kaynak paketleri",true);
         behavior=check("Davranış paketleri",true); other=check("Diğer dosyalar ve ayarlar",true);
-        body.addView(worlds); body.addView(resource); body.addView(behavior); body.addView(other);
-        addButton(body,"ZIP YEDEĞİ OLUŞTUR",()->createZip());
-        addButton(body,"ZIP YEDEĞİNDEN GERİ YÜKLE",()->pickZip());
-        addButton(body,"TEK TUŞLA MINECRAFTA AKTAR",()->pickImportZip());
-        TextView importNote=label("Yedek ZIP içindeki dünyaları .mcworld olarak hazırlar ve Minecraft ile açar."); importNote.setTextSize(12); body.addView(importNote);
-        TextView note=label("Not: Android, başka uygulamaların özel veri klasörlerini root olmadan açmaz. Tarama yalnızca senin izin verdiğin klasörün içinde çalışır. Gerekirse Minecraft'ın dışa aktarma özelliğini kullan."); 
-        note.setTextSize(12); body.addView(note);
+        backupCard.addView(worlds); backupCard.addView(resource);
+        backupCard.addView(behavior); backupCard.addView(other);
+        actionButton(backupCard,"ZIP YEDEĞİ OLUŞTUR",true,()->createZip());
+
+        LinearLayout restoreCard=card(body);
+        restoreCard.addView(cardHeading("↻  GERİ YÜKLEME"));
+        restoreCard.addView(muted("Daha önce oluşturduğun ZIP yedeğini seç ve izin verilen klasöre geri yükle."));
+        actionButton(restoreCard,"ZIP YEDEĞİNDEN GERİ YÜKLE",false,()->pickZip());
+
+        LinearLayout importCard=card(body);
+        importCard.addView(cardHeading("➜  MINECRAFT'A AKTAR"));
+        importCard.addView(muted("Yedek ZIP içindeki dünyayı .mcworld dosyasına dönüştürür ve Minecraft ile açmayı dener."));
+        actionButton(importCard,"TEK TUŞLA MINECRAFT'A AKTAR",true,()->pickImportZip());
+
+        TextView note=muted("Android güvenliği nedeniyle Android/data gibi korumalı klasörler her cihazda açılamayabilir. Uygulama yalnızca Android'in verdiği klasör izinleri içinde çalışır.");
+        note.setPadding(dp(4),dp(12),dp(4),dp(20)); body.addView(note);
         setContentView(page);
+    }
+
+    private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
+    private LinearLayout card(LinearLayout parent){
+        LinearLayout box=new LinearLayout(this); box.setOrientation(1);
+        box.setPadding(dp(15),dp(13),dp(15),dp(14));
+        box.setBackgroundColor(0xff111e2b);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin=dp(12); parent.addView(box,lp); return box;
+    }
+    private TextView sectionTitle(String s){
+        TextView t=new TextView(this); t.setText(s); t.setTextColor(0xff7e91a5);
+        t.setTextSize(11); t.setTypeface(null,Typeface.BOLD);
+        t.setPadding(dp(2),dp(12),0,dp(8)); return t;
+    }
+    private TextView cardHeading(String s){
+        TextView t=new TextView(this); t.setText(s); t.setTextColor(0xfff0f6f2);
+        t.setTextSize(16); t.setTypeface(null,Typeface.BOLD);
+        t.setPadding(0,0,0,dp(7)); return t;
+    }
+    private TextView muted(String s){
+        TextView t=label(s); t.setTextColor(0xffaab8c7); t.setTextSize(12);
+        t.setPadding(0,dp(2),0,dp(8)); return t;
+    }
+    private void actionButton(LinearLayout l,String s,boolean primary,Runnable r){
+        Button b=new Button(this); b.setText(s); b.setAllCaps(false);
+        b.setTextSize(12); b.setTypeface(null,Typeface.BOLD);
+        b.setTextColor(primary?0xff07130b:0xffa5edb4);
+        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?0xff75dc8c:0xff203a2b));
+        b.setMinHeight(dp(48)); b.setOnClickListener(v->r.run());
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.topMargin=dp(5); l.addView(b,lp);
     }
 
     private TextView label(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xffe6edf7);t.setTextSize(14);t.setPadding(0,10,0,12);return t;}
     private CheckBox check(String s,boolean c){CheckBox x=new CheckBox(this);x.setText(s);x.setTextColor(0xffe6edf7);x.setChecked(c);return x;}
-    private void addButton(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->r.run());l.addView(b);}
+    private void addButton(LinearLayout l,String s,Runnable r){actionButton(l,s,false,r);}
 
     private void pickTree(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
