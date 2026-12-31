@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         LinearLayout scanCard=card(body);
         TextView scanHead=cardHeading("⌕  OTOMATİK TARAMA");
         scanCard.addView(scanHead);
-        TextView scanText=muted("Minecraft dosyalarının bulunduğu klasöre izin ver. Uygulama alt klasörleri senin yerine tarar.");
+        TextView scanText=muted("Android > media içindeki Minecraft klasörünü seç. Verdiğin klasörün altındaki dünyaları ve paketleri tarar. Android/data, Android tarafından kilitlidir.");
         scanCard.addView(scanText);
         actionButton(scanCard,"KLASÖR SEÇ VE TARA",true,()->pickTree());
         actionButton(scanCard,"SEÇİLİ KLASÖRÜ YENİDEN TARA",false,()->scan());
@@ -120,6 +120,16 @@ public class MainActivity extends Activity {
         TextView note=muted("Android güvenliği nedeniyle Android/data gibi korumalı klasörler her cihazda açılamayabilir. Uygulama yalnızca Android'in verdiği klasör izinleri içinde çalışır.");
         note.setPadding(dp(4),dp(12),dp(4),dp(20)); body.addView(note);
         setContentView(page);
+        String savedTree=getPreferences(MODE_PRIVATE).getString("minecraft_tree",null);
+        if(savedTree!=null){
+            try{
+                rootUri=Uri.parse(savedTree);
+                getContentResolver().takePersistableUriPermission(rootUri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                status.setText("●  Klasör izni kayıtlı");
+                scanSummary.setText("Son seçilen klasör yeniden bağlandı. Tarama başlatılıyor...");
+                scan();
+            }catch(Exception ignored){rootUri=null;status.setText("●  Klasör izni bekleniyor");}
+        }
     }
 
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
@@ -159,9 +169,14 @@ public class MainActivity extends Activity {
     private void addButton(LinearLayout l,String s,Runnable r){actionButton(l,s,false,r);}
 
     private void pickTree(){
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i,PICK_TREE);
+        new AlertDialog.Builder(this)
+            .setTitle("Minecraft klasörünü seç")
+            .setMessage("Android ana klasörünü seçme; Android bunu engeller. Ekranda Android > media klasörünü aç. İçinde com.mojang.minecraftpe varsa onu, yoksa media klasörünü seç. Uygulama izin verilen klasörün altını tarayacak. Android/data klasörü Android tarafından korunduğu için seçilemez.")
+            .setPositiveButton("KLASÖR SEÇ",(d,w)->{
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(i,PICK_TREE);
+            }).setNegativeButton("İptal",null).show();
     }
     private void pickZip(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("application/zip");
@@ -187,7 +202,12 @@ public class MainActivity extends Activity {
         if(req==PICK_TREE){
             rootUri=data.getData();
             getContentResolver().takePersistableUriPermission(rootUri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            status.setText("Seçilen klasör: "+rootUri); scan();
+            getPreferences(MODE_PRIVATE).edit().putString("minecraft_tree",rootUri.toString()).apply();
+            String selected=DocumentsContract.getTreeDocumentId(rootUri);
+            if(selected.contains(":"))selected=selected.substring(selected.indexOf(':')+1);
+            if(selected.contains("/"))selected=selected.substring(selected.lastIndexOf('/')+1);
+            if(selected.isEmpty())selected="Seçilen klasör";
+            status.setText("●  Klasör izni verildi: "+selected); scan();
         } else if(req==CREATE_ZIP){
             Uri out=data.getData(); new Thread(()->writeZip(out)).start();
         } else if(req==PICK_ZIP){
