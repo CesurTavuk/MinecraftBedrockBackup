@@ -276,7 +276,7 @@ public class MainActivity extends Activity {
                 final int roots=accessible, total=found.size();
                 HashSet<String> ws=new HashSet<>(),rs=new HashSet<>(),bs=new HashSet<>();
                 for(Entry e:found){
-                    String p=e.path.replace('\\\\','/').toLowerCase(Locale.ROOT);
+                    String p=e.path.replace('\\','/').toLowerCase(Locale.ROOT);
                     if(p.endsWith("/level.dat"))ws.add(p.substring(0,p.length()-10));
                     collectPack(p,"resource_packs",rs); collectPack(p,"behavior_packs",bs);
                 }
