@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.Settings;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
@@ -83,7 +84,7 @@ public class MainActivity extends Activity {
         status=label("●  Klasör izni bekleniyor");
         status.setTextColor(0xffa7efb3); status.setTextSize(14);
         stateCard.addView(status);
-        scanSummary=label("Henüz tarama yapılmadı. Minecraft klasörünü seçerek başlayabilirsin.");
+        scanSummary=label("Minecraft depolama alanı için izin bekleniyor.");
         scanSummary.setTextColor(0xffaab6c5); scanSummary.setTextSize(12);
         stateCard.addView(scanSummary);
 
@@ -94,8 +95,8 @@ public class MainActivity extends Activity {
         scanCard.addView(scanHead);
         TextView scanText=muted("Android > media içindeki Minecraft klasörünü seç. Verdiğin klasörün altındaki dünyaları ve paketleri tarar. Android/data, Android tarafından kilitlidir.");
         scanCard.addView(scanText);
-        actionButton(scanCard,"KLASÖR SEÇ VE TARA",true,()->pickTree());
-        actionButton(scanCard,"SEÇİLİ KLASÖRÜ YENİDEN TARA",false,()->scan());
+        actionButton(scanCard,"MINECRAFT’I OTOMATİK TARA",true,()->requestScanPermission());
+        actionButton(scanCard,"YENİDEN TARA",false,()->scan());
 
         LinearLayout backupCard=card(body);
         backupCard.addView(cardHeading("▣  YEDEKLEME AYARLARI"));
@@ -120,16 +121,7 @@ public class MainActivity extends Activity {
         TextView note=muted("Android güvenliği nedeniyle Android/data gibi korumalı klasörler her cihazda açılamayabilir. Uygulama yalnızca Android'in verdiği klasör izinleri içinde çalışır.");
         note.setPadding(dp(4),dp(12),dp(4),dp(20)); body.addView(note);
         setContentView(page);
-        String savedTree=getPreferences(MODE_PRIVATE).getString("minecraft_tree",null);
-        if(savedTree!=null){
-            try{
-                rootUri=Uri.parse(savedTree);
-                getContentResolver().takePersistableUriPermission(rootUri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                status.setText("●  Klasör izni kayıtlı");
-                scanSummary.setText("Son seçilen klasör yeniden bağlandı. Tarama başlatılıyor...");
-                scan();
-            }catch(Exception ignored){rootUri=null;status.setText("●  Klasör izni bekleniyor");}
-        }
+        requestScanPermission();
     }
 
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
@@ -189,8 +181,7 @@ public class MainActivity extends Activity {
         startActivityForResult(i,PICK_IMPORT_ZIP);
     }
     private void createZip(){
-        if(rootUri==null){msg("Önce Minecraft klasörünü seç.");return;}
-        if(found.isEmpty())scan();
+        if(found.isEmpty()){msg("Önce Minecraft’ı tara ve bulunan dosyaları kontrol et.");return;}
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/zip"); i.putExtra(Intent.EXTRA_TITLE,"Minecraft_Backup_"+System.currentTimeMillis()+".zip");
         startActivityForResult(i,CREATE_ZIP);
@@ -211,19 +202,55 @@ public class MainActivity extends Activity {
         } else if(req==CREATE_ZIP){
             Uri out=data.getData(); new Thread(()->writeZip(out)).start();
         } else if(req==PICK_ZIP){
-            if(rootUri==null){msg("Önce geri yükleme hedef klasörünü seç.");return;}
+            if(rootUri==null){msg("Geri yükleme hedefi için bir klasör seçmen gerekiyor.");return;}
             Uri zip=data.getData(); new Thread(()->restoreZip(zip)).start();
         } else if(req==PICK_IMPORT_ZIP){
             Uri zip=data.getData(); new Thread(()->chooseWorldToImport(zip)).start();
         }
     }
 
+    private boolean hasScanPermission(){
+        return Build.VERSION.SDK_INT<30 || Environment.isExternalStorageManager();
+    }
+
+    private void requestScanPermission(){
+        if(hasScanPermission()){scan();return;}
+        new AlertDialog.Builder(this)
+            .setTitle("Minecraft dosyalarını tarama izni")
+            .setMessage("Minecraft dünyalarını ve paketlerini otomatik bulabilmek için dosya erişim izni gerekiyor. İzin ver seçeneği Android'in izin ekranını açar. Reddet dersen tarama yapılmaz.")
+            .setPositiveButton("İZİN VER",(d,w)->{
+                try{
+                    Intent i=new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:"+getPackageName()));
+                    startActivityForResult(i,20);
+                }catch(Exception e){msg("Android izin ekranı açılamadı: "+e.getMessage());}
+            })
+            .setNegativeButton("REDDET",(d,w)->{
+                scanSummary.setText("Tarama izni reddedildi. İzin vermeden otomatik tarama yapılamaz.");
+                status.setText("●  Tarama izni verilmedi");
+            }).setCancelable(false).show();
+    }
+
+    @Override protected void onResume(){
+        super.onResume();
+        if(status!=null && hasScanPermission() && found.isEmpty()) scan();
+    }
+
     private void scan(){
-        if(rootUri==null){msg("Önce klasör seç.");return;}
+        if(!hasScanPermission()){requestScanPermission();return;}
         found.clear();
+        status.setText("●  Minecraft dosyaları aranıyor");
+        scanSummary.setText("Erişilebilir Minecraft klasörleri taranıyor...");
         new Thread(()->{
             try{
-                walk(rootUri,"",0);
+                File storage=Environment.getExternalStorageDirectory();
+                ArrayList<File> bases=new ArrayList<>();
+                bases.add(new File(storage,"Android/media/com.mojang.minecraftpe"));
+                bases.add(new File(storage,"games/com.mojang"));
+                bases.add(new File(storage,"Minecraft"));
+                bases.add(new File(storage,"Android/data/com.mojang.minecraftpe/files/games/com.mojang"));
+                HashSet<String> seen=new HashSet<>();
+                for(File base:bases) if(base.exists()&&base.canRead()) walkFiles(base,"",0,seen);
                 runOnUiThread(()->{
                     int w=0,r=0,b=0;
                     for(Entry e:found){
@@ -232,11 +259,26 @@ public class MainActivity extends Activity {
                         if(p.contains("resource_packs"))r++;
                         if(p.contains("behavior_packs"))b++;
                     }
-                    scanSummary.setText("Tarama tamamlandı\nBulunan öğe: "+found.size()+
-                        "\nDünya izleri: "+w+" • Kaynak paketleri: "+r+" • Davranış paketleri: "+b);
+                    status.setText("●  Otomatik tarama tamamlandı");
+                    scanSummary.setText("Bulunan öğe: "+found.size()+
+                        "\nDünya izleri: "+w+" • Kaynak paketleri: "+r+" • Davranış paketleri: "+b+
+                        (found.isEmpty()?"\nMinecraft dosyaları erişilebilir konumlarda bulunamadı.":""));
                 });
             } catch(Exception e){msg("Tarama hatası: "+e.getMessage());}
         }).start();
+    }
+
+    private void walkFiles(File dir,String parent,int depth,HashSet<String> seen){
+        if(depth>12||found.size()>20000||!dir.canRead())return;
+        File[] children=dir.listFiles(); if(children==null)return;
+        for(File f:children){
+            if(found.size()>20000)return;
+            String path=parent.isEmpty()?f.getName():parent+"/"+f.getName();
+            if(!seen.add(f.getAbsolutePath()))continue;
+            String mime=f.isDirectory()?"vnd.android.document/directory":"application/octet-stream";
+            found.add(new Entry(Uri.fromFile(f),path,f.getName(),mime));
+            if(f.isDirectory())walkFiles(f,path,depth+1,seen);
+        }
     }
 
     private void walk(Uri tree,String parent,int depth)throws Exception{
