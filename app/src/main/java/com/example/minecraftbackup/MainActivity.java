@@ -24,6 +24,8 @@ public class MainActivity extends Activity {
     private final ArrayList<Entry> found = new ArrayList<>();
     private TextView status, scanSummary;
     private CheckBox worlds, resource, behavior, other;
+    private volatile boolean isScanning=false;
+    private boolean permissionScreenOpened=false;
 
     private static class WorldCandidate {
         String prefix,name;
@@ -93,10 +95,11 @@ public class MainActivity extends Activity {
         LinearLayout scanCard=card(body);
         TextView scanHead=cardHeading("⌕  OTOMATİK TARAMA");
         scanCard.addView(scanHead);
-        TextView scanText=muted("Android > media içindeki Minecraft klasörünü seç. Verdiğin klasörün altındaki dünyaları ve paketleri tarar. Android/data, Android tarafından kilitlidir.");
+        TextView scanText=muted("Minecraft Bedrock otomatik algılanır ve erişilebilen kayıt alanları taranır. Android özel uygulama verilerini koruyabilir.");
         scanCard.addView(scanText);
         actionButton(scanCard,"MINECRAFT’I OTOMATİK TARA",true,()->requestScanPermission());
         actionButton(scanCard,"YENİDEN TARA",false,()->scan());
+        actionButton(scanCard,"MINECRAFT’I AÇ / BAĞLAN",false,()->openMinecraft());
 
         LinearLayout backupCard=card(body);
         backupCard.addView(cardHeading("▣  YEDEKLEME AYARLARI"));
@@ -121,6 +124,7 @@ public class MainActivity extends Activity {
         TextView note=muted("Android güvenliği nedeniyle Android/data gibi korumalı klasörler her cihazda açılamayabilir. Uygulama yalnızca Android'in verdiği klasör izinleri içinde çalışır.");
         note.setPadding(dp(4),dp(12),dp(4),dp(20)); body.addView(note);
         setContentView(page);
+        detectMinecraft();
         requestScanPermission();
     }
 
@@ -189,6 +193,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
+        if(req==20){ permissionScreenOpened=false; if(hasScanPermission()) scan(); else { status.setText("● Tarama izni verilmedi"); scanSummary.setText("İzin verilmedi; tarama yapılmadı."); } return; }
         if(res!=RESULT_OK||data==null)return;
         if(req==PICK_TREE){
             rootUri=data.getData();
@@ -222,7 +227,7 @@ public class MainActivity extends Activity {
                 try{
                     Intent i=new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:"+getPackageName()));
-                    startActivityForResult(i,20);
+                    permissionScreenOpened=true; startActivityForResult(i,20);
                 }catch(Exception e){msg("Android izin ekranı açılamadı: "+e.getMessage());}
             })
             .setNegativeButton("REDDET",(d,w)->{
@@ -233,14 +238,31 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume(){
         super.onResume();
-        if(status!=null && hasScanPermission() && found.isEmpty()) scan();
+        if(status!=null && permissionScreenOpened){
+            permissionScreenOpened=false;
+            if(hasScanPermission()) scan();
+        }
     }
-
+    private void detectMinecraft(){
+        if(getPackageManager().getLaunchIntentForPackage("com.mojang.minecraftpe")!=null){
+            status.setText("● Minecraft Bedrock bulundu");
+            scanSummary.setText("Minecraft kurulu. Erişilebilir kayıt klasörleri taranabilir; özel uygulama verileri Android tarafından korunur.");
+        } else {
+            status.setText("● Minecraft bulunamadı");
+            scanSummary.setText("Minecraft Bedrock bu cihazda kurulu görünmüyor.");
+        }
+    }
+    private void openMinecraft(){
+        Intent i=getPackageManager().getLaunchIntentForPackage("com.mojang.minecraftpe");
+        if(i==null){msg("Minecraft Bedrock bulunamadı.");return;}
+        try{startActivity(i);}catch(Exception e){msg("Minecraft açılamadı: "+e.getMessage());}
+    }
     private void scan(){
         if(!hasScanPermission()){requestScanPermission();return;}
-        found.clear();
-        status.setText("●  Minecraft dosyaları aranıyor");
-        scanSummary.setText("Erişilebilir Minecraft klasörleri taranıyor...");
+        if(isScanning)return;
+        isScanning=true; found.clear();
+        status.setText("● Tarama sürüyor...");
+        scanSummary.setText("Minecraft klasörleri kontrol ediliyor. Lütfen bekle.");
         new Thread(()->{
             try{
                 File storage=Environment.getExternalStorageDirectory();
@@ -249,23 +271,32 @@ public class MainActivity extends Activity {
                 bases.add(new File(storage,"games/com.mojang"));
                 bases.add(new File(storage,"Minecraft"));
                 bases.add(new File(storage,"Android/data/com.mojang.minecraftpe/files/games/com.mojang"));
-                HashSet<String> seen=new HashSet<>();
-                for(File base:bases) if(base.exists()&&base.canRead()) walkFiles(base,"",0,seen);
+                HashSet<String> seen=new HashSet<>(); int accessible=0;
+                for(File base:bases) if(base.exists()&&base.canRead()){accessible++;walkFiles(base,"",0,seen);}
+                final int roots=accessible, total=found.size();
+                HashSet<String> ws=new HashSet<>(),rs=new HashSet<>(),bs=new HashSet<>();
+                for(Entry e:found){
+                    String p=e.path.replace('\\\\','/').toLowerCase(Locale.ROOT);
+                    if(p.endsWith("/level.dat"))ws.add(p.substring(0,p.length()-10));
+                    collectPack(p,"resource_packs",rs); collectPack(p,"behavior_packs",bs);
+                }
+                final int wc=ws.size(),rc=rs.size(),bc=bs.size();
                 runOnUiThread(()->{
-                    int w=0,r=0,b=0;
-                    for(Entry e:found){
-                        String p=e.path.toLowerCase(Locale.ROOT);
-                        if(p.contains("minecraftworlds")||p.endsWith("level.dat"))w++;
-                        if(p.contains("resource_packs"))r++;
-                        if(p.contains("behavior_packs"))b++;
+                    isScanning=false;
+                    if(roots==0){
+                        status.setText("● Minecraft depolamasına erişilemedi");
+                        scanSummary.setText("Minecraft kurulu olabilir ancak Android kayıt klasörlerine erişim vermedi. Tarama başarılı sayılmadı. Erişilebilir kök: 0.");
+                    }else{
+                        status.setText("● Tarama tamamlandı");
+                        scanSummary.setText("Bulunan öğe: "+total+"\\nDünyalar: "+wc+" • Kaynak paketleri: "+rc+" • Davranış paketleri: "+bc+"\\nErişilebilen klasör: "+roots);
                     }
-                    status.setText("●  Otomatik tarama tamamlandı");
-                    scanSummary.setText("Bulunan öğe: "+found.size()+
-                        "\nDünya izleri: "+w+" • Kaynak paketleri: "+r+" • Davranış paketleri: "+b+
-                        (found.isEmpty()?"\nMinecraft dosyaları erişilebilir konumlarda bulunamadı.":""));
                 });
-            } catch(Exception e){msg("Tarama hatası: "+e.getMessage());}
+            }catch(Exception e){isScanning=false;runOnUiThread(()->{status.setText("● Tarama başarısız");scanSummary.setText(e.getMessage());});}
         }).start();
+    }
+    private void collectPack(String p,String folder,HashSet<String> out){
+        int i=p.indexOf(folder+"/");
+        if(i>=0){String rest=p.substring(i+folder.length()+1);int slash=rest.indexOf('/');if(slash>0)out.add(rest.substring(0,slash));}
     }
 
     private void walkFiles(File dir,String parent,int depth,HashSet<String> seen){
